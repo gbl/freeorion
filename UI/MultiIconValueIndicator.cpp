@@ -59,8 +59,8 @@ namespace OutposterData {
         }
         if (outposters == 0 && colonizers == 0)
             return;
-        std::cout << "design counting: " << design->Name() << " to " << destination_id << std::endl;
-        std::cout << "  colonizers " << colonizers << ", outposters " << outposters << std::endl;
+        // std::cout << "design counting: " << design->Name() << " to " << destination_id << std::endl;
+        // std::cout << "  colonizers " << colonizers << ", outposters " << outposters << std::endl;
         add_to_map(outposts_by_system, destination_id, outposters);
         add_to_map(colonies_by_system, destination_id, colonizers);
     }
@@ -78,9 +78,9 @@ namespace OutposterData {
                 destination_id = planet->SystemID();
             }
             const ShipDesign *design = GetShipDesign(item.design_id);
-            std::cout << "building " << element.remaining * element.blocksize << " " << design->Name(false) << 
-                    " ships at " << element.location << ", rally point " << element.rally_point_id << 
-                    " gives destination " << destination_id << std::endl;
+            // std::cout << "building " << element.remaining * element.blocksize << " " << design->Name(false) << 
+            //         " ships at " << element.location << ", rally point " << element.rally_point_id << 
+            //         " gives destination " << destination_id << std::endl;
             add_design_to_map(design, destination_id, element.remaining * element.blocksize);
         }
     }
@@ -113,7 +113,7 @@ namespace OutposterData {
         last_updated_turn = CurrentTurn();
         */
 
-        auto start = std::chrono::steady_clock::now();
+        // auto start = std::chrono::steady_clock::now();
 
         outposts_by_system.clear();
         colonies_by_system.clear();
@@ -121,10 +121,10 @@ namespace OutposterData {
         CountShipsInProduction(empire);
         CountShipsInFlight(empire);
 
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - start
-        ).count();
-        std::cout << "Time for counting colonizers: " << elapsed << std::endl;
+        // auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        //             std::chrono::steady_clock::now() - start
+        // ).count();
+        // std::cout << "Time for counting colonizers: " << elapsed << std::endl;
     }
 }
 
@@ -157,7 +157,7 @@ MultiIconValueIndicator::MultiIconValueIndicator(
     m_meter_types(meter_types),
     m_object_ids(object_ids)
 {
-    std::cout << "creating MultiIconValueIndicator, system " << m_system_id << " has " << m_object_ids.size() << " items " << std::endl;
+    // std::cout << "creating MultiIconValueIndicator, system " << m_system_id << " has " << m_object_ids.size() << " items " << std::endl;
 }
 
 void MultiIconValueIndicator::CompleteConstruction() {
@@ -194,7 +194,7 @@ void MultiIconValueIndicator::CompleteConstruction() {
         x = Width() - EDGE_PAD - IconWidth();
 
         if (OutposterData::colonies_by_system[m_system_id]) {
-            std::cout << "Colonizers: " << OutposterData::colonies_by_system[m_system_id] << " to system " << m_system_id << std::endl;
+            // std::cout << "Colonizers: " << OutposterData::colonies_by_system[m_system_id] << " to system " << m_system_id << std::endl;
             auto texture = ClientUI::GetTexture(ClientUI::ArtDir() / "icons" / "fleet" / "med-head-colony.png");
             m_icons.push_back(GG::Wnd::Create<StatisticIcon>(texture, (double) OutposterData::colonies_by_system[m_system_id], 0, false, IconWidth(), IconHeight()));
             GG::Pt icon_ul(x, GG::Y(EDGE_PAD));
@@ -205,7 +205,7 @@ void MultiIconValueIndicator::CompleteConstruction() {
         }
 
         if (OutposterData::outposts_by_system[m_system_id]) {
-            std::cout << "Outposters: " << OutposterData::outposts_by_system[m_system_id] << " to system " << m_system_id << std::endl;
+            // std::cout << "Outposters: " << OutposterData::outposts_by_system[m_system_id] << " to system " << m_system_id << std::endl;
             auto texture = ClientUI::GetTexture(ClientUI::ArtDir() / "icons" / "fleet" / "med-head-outpost.png");
             m_icons.push_back(GG::Wnd::Create<StatisticIcon>(texture, (double) OutposterData::outposts_by_system[m_system_id], 0, false, IconWidth(), IconHeight()));
             GG::Pt icon_ul(x, GG::Y(EDGE_PAD));
@@ -214,6 +214,11 @@ void MultiIconValueIndicator::CompleteConstruction() {
             AttachChild(m_icons.back());
             x -= IconWidth() + IconSpacing();
         }
+        
+        const ProductionQueue& queue = empire->GetProductionQueue();
+        queue.ProductionQueueChangedSignal.connect(
+                boost::bind(&MultiIconValueIndicator::Update, this));
+        // TODO Update should re-count queued ships and adjust icons accordingly
     }
 
     if (!m_icons.empty())
@@ -224,7 +229,7 @@ void MultiIconValueIndicator::CompleteConstruction() {
 /** Are there any planets in this system? NB this is not about the number of meters. */
 bool MultiIconValueIndicator::Empty() const
 {
-    std::cout << "MultiIconValueIndicator::Empty for system " << m_system_id << " has " << m_object_ids.size() << " objects " << std::endl;
+    // std::cout << "MultiIconValueIndicator::Empty for system " << m_system_id << " has " << m_object_ids.size() << " objects " << std::endl;
     return m_object_ids.empty();
 }
 
