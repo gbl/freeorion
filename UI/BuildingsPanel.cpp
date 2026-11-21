@@ -276,9 +276,20 @@ BuildingIndicator::BuildingIndicator(GG::X w, const std::string& building_type,
 
     const BuildingType* type = GetBuildingType(building_type);
     const std::string& desc = type ? type->Description() : "";
+    
+    std::string title = UserString(building_type);
+    // turns_completed is a misnomer, it should be percentage_completed, but
+    // that's what the original source calls it.
+    std::string progress = 
+            std::to_string((int)(turns_completed * total_turns * 10 + .01) / 10)
+            + std::string("/")
+            + std::to_string((int)total_turns);
+    progress = (FlexibleFormat(UserString("PRODUCTION_TURNS_LEFT_STR")) % progress).str();
+    progress = std::string(" (") + progress + std::string(")");
+    title += progress;
 
     SetBrowseInfoWnd(GG::Wnd::Create<IconTextBrowseWnd>(
-        texture, UserString(building_type), UserString(desc)));
+        texture, title, UserString(desc)));
 
     m_graphic = GG::Wnd::Create<GG::StaticGraphic>(texture, GG::GRAPHIC_FITGRAPHIC | GG::GRAPHIC_PROPSCALE);
 
@@ -377,7 +388,7 @@ void BuildingIndicator::Refresh() {
             texture, UserString(type->Name()), desc));
     }
 
-    if (building && building->OrderedScrapped()) {
+    if (building->OrderedScrapped()) {
         auto scrap_texture = ClientUI::GetTexture(ClientUI::ArtDir() / "misc" / "scrapped.png", true);
         m_scrap_indicator = GG::Wnd::Create<GG::StaticGraphic>(scrap_texture, GG::GRAPHIC_FITGRAPHIC | GG::GRAPHIC_PROPSCALE);
         AttachChild(m_scrap_indicator);
