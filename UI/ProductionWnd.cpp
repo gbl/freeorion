@@ -858,7 +858,13 @@ void ProductionWnd::CompleteConstruction() {
     m_build_designator_wnd = GG::Wnd::Create<BuildDesignatorWnd>(ClientSize().x, ClientSize().y);
 
     SetChildClippingMode(ClipToClient);
-
+    
+    SidePanel::ColonyProductionRequestedSignal.connect(
+        boost::bind(&ProductionWnd::AddBuildToQueueSlot, this, _1, 1, _2, -1));
+        /* [this](ProductionQueue::ProductionItem& item, int planetid) {
+            std::cout << "build " << item.name << " at " << planetid << std::endl;
+            AddBuildToQueueSlot(item, 1, planetid, -1);
+        }); */
     m_build_designator_wnd->AddBuildToQueueSignal.connect(
         boost::bind(&ProductionWnd::AddBuildToQueueSlot, this, _1, _2, _3, _4));
     m_build_designator_wnd->BuildQuantityChangedSignal.connect(

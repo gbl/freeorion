@@ -530,6 +530,8 @@ public:
 
     mutable boost::signals2::signal<void (int)> BuildingRightClickedSignal;
 
+    mutable boost::signals2::signal<void (ProductionQueue::ProductionItem&, int)>    ColonyProductionRequestedSignal;
+
     /** Emitted when an order button changes state, used to update controls
      *  of panels for other planets in the same system */
     mutable boost::signals2::signal<void (int)> OrderButtonChangedSignal;
@@ -541,6 +543,7 @@ private:
     void ClickColonize();                    ///< called if colonize button is pressed
     void ClickInvade();                      ///< called if invade button is pressed
     void ClickBombard();                     ///< called if bombard button is pressed
+    void ClickCreateColony();                ///< called when create colony is pressed
 
     void FocusDropListSelectionChangedSlot(GG::DropDownList::iterator selected); ///< called when droplist selection changes, emits FocusChangedSignal
 
@@ -550,6 +553,8 @@ private:
     std::shared_ptr<GG::Button>             m_colonize_button;          ///< btn which can be pressed to colonize this planet;
     std::shared_ptr<GG::Button>             m_invade_button;            ///< btn which can be pressed to invade this planet;
     std::shared_ptr<GG::Button>             m_bombard_button;           ///< btn which can be pressed to bombard this planet;
+    std::shared_ptr<GG::Button>             m_create_colony_button;     ///< btn to create the most likely colony
+    std::string                             m_suggested_colony_type;    ///< the colony to create when we press the create button eg BT_COL_HAPPY
     std::shared_ptr<GG::DynamicGraphic>     m_planet_graphic;           ///< image of the planet (can be a frameset); this is now used only for asteroids;
     std::shared_ptr<RotatingPlanetControl>  m_rotating_planet_graphic;  ///< a realtime-rendered planet that rotates, with a textured surface mapped onto it
     bool                                    m_selected;                 ///< is this planet panel selected
@@ -623,6 +628,9 @@ public:
     mutable boost::signals2::signal<void (int)> PlanetRightClickedSignal;
 
     mutable boost::signals2::signal<void (int)> BuildingRightClickedSignal;
+    
+    mutable boost::signals2::signal<void (ProductionQueue::ProductionItem&, int)> 
+                                                ColonyProductionRequestedSignal;
 
 private:
     void DisableNonSelectionCandidates();    //!< disables planet panels that aren't selection candidates
@@ -877,6 +885,54 @@ namespace {
         const int icon_size = std::max(ClientUI::Pts(), 12) * 4/3;
         return GG::Pt(GG::X(icon_size), GG::Y(icon_size));
     }
+    
+    std::map<PlanetType, std::map<std::string, int>> popcount;
+    std::map<PlanetType, std::string> species_by_planettype;
+    int last_current_turn;
+
+    void UpdatePopulatedPlanetsByTypeAndSpecies() {
+        popcount.clear();
+        int empire_id = HumanClientApp::GetApp()->EmpireID();
+        for (const auto& entry : Objects().ExistingPlanets()) {
+            std::shared_ptr<const Planet> planet = std::dynamic_pointer_cast<const Planet>(entry.second);
+            if (!planet || !planet->OwnedBy(empire_id) || planet->SpeciesName().empty())
+                continue;
+            // The next 2 are kludges until I find out how to check
+            // if a species can grow at a specific outpost ...
+            if (planet->CurrentMeterValue(METER_HAPPINESS) < 5)
+                continue;
+            if (planet->CurrentMeterValue(METER_POPULATION) < 3)
+                continue;
+            ++popcount[planet->Type()][planet->SpeciesName()];
+        }
+
+        species_by_planettype.clear();
+        for (const auto& type_entry : popcount) {
+            const auto& counts = type_entry.second;
+            int max = 0;
+            for (const auto& count : counts) {
+                const Species *species = GetSpecies(count.first);
+                if (!species->CanColonize())
+                    continue;
+                std::cout << count.second << " planets of type "
+                        << boost::lexical_cast<std::string>(type_entry.first)
+                        << " with species "
+                        << count.first << std::endl;
+                if (count.second > max) {
+                    max = count.second;
+                    species_by_planettype[type_entry.first] = count.first;
+                }
+            }
+        }
+    }
+    
+    std::string GetSpeciesNameForPlanetType(PlanetType type) {
+        if (CurrentTurn() != last_current_turn) {
+            UpdatePopulatedPlanetsByTypeAndSpecies();
+            last_current_turn = CurrentTurn();
+        }
+        return species_by_planettype.count(type) == 0 ? "" : species_by_planettype[type];
+    }
 }
 
 SidePanel::PlanetPanel::PlanetPanel(GG::X w, int planet_id, StarType star_type) :
@@ -887,6 +943,7 @@ SidePanel::PlanetPanel::PlanetPanel(GG::X w, int planet_id, StarType star_type) 
     m_colonize_button(nullptr),
     m_invade_button(nullptr),
     m_bombard_button(nullptr),
+    m_create_colony_button(nullptr),
     m_planet_graphic(nullptr),
     m_rotating_planet_graphic(nullptr),
     m_selected(false),
@@ -1009,6 +1066,10 @@ void SidePanel::PlanetPanel::CompleteConstruction() {
     m_bombard_button  = Wnd::Create<CUIButton>(UserString("PL_BOMBARD"));
     m_bombard_button->LeftClickedSignal.connect(
         boost::bind(&SidePanel::PlanetPanel::ClickBombard, this));
+    
+    m_create_colony_button = Wnd::Create<CUIButton>("**Colonize with**");
+    m_create_colony_button->LeftClickedSignal.connect(
+        boost::bind(&SidePanel::PlanetPanel::ClickCreateColony, this));
 
     SetChildClippingMode(ClipToWindow);
 
@@ -1033,6 +1094,13 @@ void SidePanel::PlanetPanel::DoLayout() {
     if (m_specials_panel) {
         m_specials_panel->SizeMove(GG::Pt(left, y), GG::Pt(right, y + m_specials_panel->Height())); // assumed to always be this Wnd's child
         y += m_specials_panel->Height() + EDGE_PAD;
+    }
+
+    if (m_create_colony_button && m_create_colony_button->Parent().get() == this) {
+        GG::X buttonstart = right - (Width() / 3);
+        m_create_colony_button->MoveTo(GG::Pt(buttonstart, y));
+        m_create_colony_button->Resize(GG::Pt(Width() / 3 - EDGE_PAD, m_create_colony_button->MinUsableSize().y));
+        // do not adjust y here, the button is to the right of the env size
     }
 
     if (m_env_size && m_env_size->Parent().get() == this) {
@@ -1495,6 +1563,7 @@ void SidePanel::PlanetPanel::Refresh() {
         DetachChildAndReset(m_colonize_button);
         DetachChildAndReset(m_invade_button);
         DetachChildAndReset(m_bombard_button);
+        DetachChildAndReset(m_create_colony_button);
         DetachChildAndReset(m_specials_panel);
 
         RequirePreRender();
@@ -1642,6 +1711,7 @@ void SidePanel::PlanetPanel::Refresh() {
     DetachChild(m_invade_button);
     DetachChild(m_colonize_button);
     DetachChild(m_bombard_button);
+    DetachChild(m_create_colony_button);
     DetachChild(m_focus_drop);
 
     std::string species_name;
@@ -1778,6 +1848,17 @@ void SidePanel::PlanetPanel::Refresh() {
         AttachChild(m_bombard_button);
         if (m_bombard_button)
             m_bombard_button->SetText(UserString("PL_CANCEL_BOMBARD"));
+    }
+    
+    if (mine && !populated) {
+        if (m_create_colony_button) {
+            std::string species_name = GetSpeciesNameForPlanetType(planet->Type());
+            if (!species_name.empty()) {
+                m_suggested_colony_type = "BLD_COL_" + species_name.substr(3);
+                m_create_colony_button->SetText(UserString(m_suggested_colony_type));
+                AttachChild(m_create_colony_button);
+            }
+        }
     }
 
     m_env_size->SetText(env_size_text);
@@ -2364,6 +2445,18 @@ void SidePanel::PlanetPanel::ClickBombard() {
     OrderButtonChangedSignal(m_planet_id);
 }
 
+void SidePanel::PlanetPanel::ClickCreateColony() {
+    std::cout << "ClickCreateColony " << m_suggested_colony_type << std::endl;
+    ProductionQueue::ProductionItem item(
+        BT_BUILDING, m_suggested_colony_type
+    );
+    /*
+    GetProductionWnd()->AddBuildToQueueSlot(item, 1, planetid, -1)
+    does not emit signal though
+    */
+    ColonyProductionRequestedSignal(item, m_planet_id);
+}
+
 void SidePanel::PlanetPanel::FocusDropListSelectionChangedSlot(GG::DropDownList::iterator selected) {
     // all this funciton needs to do is emit FocusChangedSignal.  The code
     // preceeding that determines which focus was selected from the iterator
@@ -2398,7 +2491,7 @@ void SidePanel::PlanetPanel::EnableOrderIssuing(bool enable/* = true*/) {
     m_colonize_button->Disable(!enable);
     m_invade_button->Disable(!enable);
     m_bombard_button->Disable(!enable);
-
+    m_create_colony_button->Disable(!enable);
     m_buildings_panel->EnableOrderIssuing(enable);
 
     auto obj = GetUniverseObject(m_planet_id);
@@ -2529,6 +2622,8 @@ void SidePanel::PlanetPanelContainer::SetPlanets(const std::vector<int>& planet_
             [this](int excluded_planet_id) {
                 RefreshAllPlanetPanels(excluded_planet_id, true);
             });
+        m_planet_panels.back()->ColonyProductionRequestedSignal.connect(
+            ColonyProductionRequestedSignal);
     }
 
     // disable non-selectable planet panels
@@ -2855,6 +2950,8 @@ boost::signals2::signal<void (int)>        SidePanel::PlanetRightClickedSignal;
 boost::signals2::signal<void (int)>        SidePanel::PlanetDoubleClickedSignal;
 boost::signals2::signal<void (int)>        SidePanel::BuildingRightClickedSignal;
 boost::signals2::signal<void (int)>        SidePanel::SystemSelectedSignal;
+boost::signals2::signal<void (ProductionQueue::ProductionItem&, int)>    
+                                           SidePanel::ColonyProductionRequestedSignal;
 
 SidePanel::SidePanel(const std::string& config_name) :
     CUIWnd("", GG::INTERACTIVE | GG::RESIZABLE | GG::DRAGABLE | GG::ONTOP, config_name)
@@ -2915,6 +3012,8 @@ void SidePanel::CompleteConstruction() {
         PlanetRightClickedSignal);
     m_planet_panel_container->BuildingRightClickedSignal.connect(
         BuildingRightClickedSignal);
+    m_planet_panel_container->ColonyProductionRequestedSignal.connect(
+        ColonyProductionRequestedSignal);
 
     SetMinSize(GG::Pt(GG::X(MaxPlanetDiameter() + BORDER_LEFT + BORDER_RIGHT + 120),
                       PLANET_PANEL_TOP + GG::Y(MaxPlanetDiameter())));

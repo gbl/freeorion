@@ -8,6 +8,8 @@
 #include "../universe/Planet.h"
 #include "../universe/System.h"
 
+#include "../Empire/ProductionQueue.h"
+
 #include <GG/DynamicGraphic.h>
 #include <GG/Texture.h>
 
@@ -97,6 +99,9 @@ public:
 
     /** emitted when a building is right clicked */
     static boost::signals2::signal<void (int)>    BuildingRightClickedSignal;
+    
+    /** Emitted when someone presses the "build colony" button on an outpost */
+    static boost::signals2::signal<void (ProductionQueue::ProductionItem&, int)>    ColonyProductionRequestedSignal;
 
 protected:
     void InitBuffers() override;
