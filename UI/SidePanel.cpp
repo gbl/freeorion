@@ -889,15 +889,36 @@ namespace {
     std::map<PlanetType, std::map<std::string, int>> popcount;
     std::map<PlanetType, std::string> species_by_planettype;
     int last_current_turn;
+    
+    std::string FirstColonySpeciesInProduction(std::shared_ptr<const Planet> planet) {
+        Empire* owner = GetEmpire(planet->Owner());
+        if (!owner)
+            return "";
+        const ProductionQueue& queue = owner->GetProductionQueue();
+        for (auto& element: queue) {
+            if (element.location != planet->ID())
+                continue;
+            if (element.item.build_type == BT_BUILDING
+            &&  element.item.name.substr(0, 8) == "BLD_COL_") {
+                return "SP_"+element.item.name.substr(8);
+            }
+        }
+        return "";
+    }
 
     void UpdatePopulatedPlanetsByTypeAndSpecies() {
         popcount.clear();
         int empire_id = HumanClientApp::GetApp()->EmpireID();
         for (const auto& entry : Objects().ExistingPlanets()) {
             std::shared_ptr<const Planet> planet = std::dynamic_pointer_cast<const Planet>(entry.second);
-            if (!planet || !planet->OwnedBy(empire_id) || planet->SpeciesName().empty())
+            if (!planet || !planet->OwnedBy(empire_id))
                 continue;
-            ++popcount[planet->Type()][planet->SpeciesName()];
+            std::string species_name = planet->SpeciesName();
+            if (species_name.empty())
+                species_name=FirstColonySpeciesInProduction(planet);
+            if (species_name.empty())
+                continue;
+            ++popcount[planet->Type()][species_name];
         }
 
         species_by_planettype.clear();
@@ -931,6 +952,11 @@ namespace {
         }
         int client_empire_id = HumanClientApp::GetApp()->EmpireID();
         Empire* client_empire = GetEmpire(client_empire_id);
+        if (planet->Owner() != client_empire_id) {
+            return "";
+        }
+        if (!FirstColonySpeciesInProduction(planet).empty())
+            return "";
         
         std::cout << "check colony possibilty for " << planet->Name() << " (" 
                 << planet->ID() << ") of type " << type << std::endl;
