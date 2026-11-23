@@ -897,12 +897,6 @@ namespace {
             std::shared_ptr<const Planet> planet = std::dynamic_pointer_cast<const Planet>(entry.second);
             if (!planet || !planet->OwnedBy(empire_id) || planet->SpeciesName().empty())
                 continue;
-            // The next 2 are kludges until I find out how to check
-            // if a species can grow at a specific outpost ...
-            if (planet->CurrentMeterValue(METER_HAPPINESS) < 5)
-                continue;
-            if (planet->CurrentMeterValue(METER_POPULATION) < 3)
-                continue;
             ++popcount[planet->Type()][planet->SpeciesName()];
         }
 
@@ -926,12 +920,40 @@ namespace {
         }
     }
     
-    std::string GetSpeciesNameForPlanetType(PlanetType type) {
+    std::string GetColonyBuildingForPlanet(std::shared_ptr<Planet> planet) {
         if (CurrentTurn() != last_current_turn) {
             UpdatePopulatedPlanetsByTypeAndSpecies();
             last_current_turn = CurrentTurn();
         }
-        return species_by_planettype.count(type) == 0 ? "" : species_by_planettype[type];
+        PlanetType type = planet->Type();
+        if (popcount.count(type) == 0) {
+            return "";
+        }
+        int client_empire_id = HumanClientApp::GetApp()->EmpireID();
+        Empire* client_empire = GetEmpire(client_empire_id);
+        
+        std::cout << "check colony possibilty for " << planet->Name() << " (" 
+                << planet->ID() << ") of type " << type << std::endl;
+        
+        std::vector<std::pair<std::string, int>> v(popcount[type].begin(), popcount[type].end());
+        std::sort(v.begin(), v.end(), [](const std::pair<std::string, int>& l, const std::pair<std::string, int>& r) {
+            return l.second > r.second;   // descending
+        });
+        for (const std::pair<std::string, int>& pair: v) {
+            std::string species_name = pair.first;
+            int         planet_count = pair.second;
+            std::string building_name = "BLD_COL_" + species_name.substr(3);
+            std::cout << "testing " << building_name << " which has " << planet_count << " occupied planets" << std::endl;
+            bool enqueuable_here = 
+                client_empire->EnqueuableItem(BT_BUILDING, building_name, planet->ID()) &&
+                client_empire->ProducibleItem(BT_BUILDING, building_name, planet->ID());
+            if (enqueuable_here) {
+                std::cout << " can queue " << building_name << std::endl;
+                return building_name;
+            }
+
+        }
+        return "";
     }
 }
 
@@ -1852,9 +1874,8 @@ void SidePanel::PlanetPanel::Refresh() {
     
     if (mine && !populated) {
         if (m_create_colony_button) {
-            std::string species_name = GetSpeciesNameForPlanetType(planet->Type());
-            if (!species_name.empty()) {
-                m_suggested_colony_type = "BLD_COL_" + species_name.substr(3);
+            m_suggested_colony_type = GetColonyBuildingForPlanet(planet);
+            if (!m_suggested_colony_type.empty()) {
                 m_create_colony_button->SetText(UserString(m_suggested_colony_type));
                 AttachChild(m_create_colony_button);
             }
