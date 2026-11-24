@@ -46,6 +46,7 @@
 #include <boost/lexical_cast.hpp>
 #include <boost/format.hpp>
 #include <boost/filesystem/fstream.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 
 class RotatingPlanetControl;
 
@@ -894,12 +895,21 @@ namespace {
         Empire* owner = GetEmpire(planet->Owner());
         if (!owner)
             return "";
+        // finished colony building ("produced" but not "established")
+        auto ids = planet->ContainedObjectIDs();
+        for (auto id: ids) {
+            auto building = GetBuilding(id);
+            if (boost::algorithm::starts_with(building->BuildingTypeName(), "BLD_COL_")) {
+                return std::string("SP_" + building->BuildingTypeName().substr(8));
+            }
+        }
+        // building in production
         const ProductionQueue& queue = owner->GetProductionQueue();
         for (auto& element: queue) {
             if (element.location != planet->ID())
                 continue;
             if (element.item.build_type == BT_BUILDING
-            &&  element.item.name.substr(0, 8) == "BLD_COL_") {
+            &&  boost::algorithm::starts_with(element.item.name, "BLD_COL_")) {
                 return "SP_"+element.item.name.substr(8);
             }
         }
