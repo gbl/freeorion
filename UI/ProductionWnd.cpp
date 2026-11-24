@@ -1173,6 +1173,24 @@ void ProductionWnd::UpdateInfoPanel() {
                                                 loc_obj->Name());
 }
 
+namespace {
+    bool production_item_is_attack_ship(const ProductionQueue::ProductionItem& item) {
+        if (item.build_type != BT_SHIP) {
+            return false;
+        }
+        int design_id = item.design_id;
+        const ShipDesign *design = GetShipDesign(design_id);
+        if (!design) {
+            return false;
+        }
+        // std::cout << "Checking if ship design " << design->Name() << " is armed: " << design->IsArmed() << std::endl;
+        if (!design->IsArmed()) {
+            return false;
+        }
+        return true;
+    }
+}
+
 void ProductionWnd::AddBuildToQueueSlot(const ProductionQueue::ProductionItem& item,
                                         int number, int location, int pos)
 {
@@ -1182,6 +1200,25 @@ void ProductionWnd::AddBuildToQueueSlot(const ProductionQueue::ProductionItem& i
     Empire* empire = GetEmpire(client_empire_id);
     if (!empire)
         return;
+    
+    // Move items that are not attack ships above all attack ships
+    // at the end of the queue
+    if (pos == -1 && !production_item_is_attack_ship(item)) {
+        const ProductionQueue& queue = empire->GetProductionQueue();
+
+        // set pos to the number of entries
+        pos = queue.size() - 1;
+
+        // while pos > 0 and entry[pos] is a ship type that has attack capability
+        while (pos >= 0) {
+            if (!production_item_is_attack_ship(queue[pos].item))
+                break;
+            pos--;
+            // std::cout << "Moving new order up to " << pos << " because at " << (pos+1)
+            //     << " is an attack ship" << std::endl;
+        }
+        pos++;        
+    }
 
     HumanClientApp::GetApp()->Orders().IssueOrder(
         std::make_shared<ProductionQueueOrder>(client_empire_id, item, number, location, pos));
