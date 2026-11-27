@@ -15,6 +15,7 @@
 #include "SpecialsPanel.h"
 #include "SystemResourceSummaryBrowseWnd.h"
 #include "TextBrowseWnd.h"
+#include "DesignWnd.h"
 #include "../universe/Predicates.h"
 #include "../universe/ShipDesign.h"
 #include "../universe/Fleet.h"
@@ -23,6 +24,7 @@
 #include "../universe/Species.h"
 #include "../universe/System.h"
 #include "../universe/Enums.h"
+#include "../universe/Pathfinder.h"
 #include "../Empire/Empire.h"
 #include "../util/Directories.h"
 #include "../util/i18n.h"
@@ -504,6 +506,25 @@ public:
 
     void Select(bool selected);
 
+    // TODO this is just temporary
+    int FindShipDesignID(std::string name) {
+        auto design_ids = ClientUI::GetClientUI()->GetShipDesignManager()->DisplayedDesigns()->OrderedIDs();
+        for (int i: design_ids) {
+            const ShipDesign *design = GetShipDesign(i);
+            std::cout << "found ship design " << design->Name(false) << " " << design->Name(true) << " with id " << i << std::endl;
+            if (name == design->Name(false)) {
+                return i;
+            }
+        }
+        std::cout << "ship design " << name << " id " << INVALID_DESIGN_ID << std::endl;
+        return INVALID_DESIGN_ID;
+    }
+    // for now just assume the standard ship
+    int FindCheapestOutpostBaseName(int empire_id) { return FindShipDesignID("SD_OUTPOST_BASE"); }
+    int FindCheapestOutpostShipName(int empire_id) { return FindShipDesignID("Flux Outposter"); }
+    bool CheckForOutpostBaseCreator(int empire_id, int system_id);
+    bool CheckForOutpostShipCreator(int empire_id, int system_id);
+    
     void Refresh(); ///< updates panels, shows / hides colonize button, redoes layout of infopanels
 
     /** Enables, or disables if \a enable is false, issuing orders via this PlanetPanel. */
@@ -545,6 +566,7 @@ private:
     void ClickInvade();                      ///< called if invade button is pressed
     void ClickBombard();                     ///< called if bombard button is pressed
     void ClickCreateColony();                ///< called when create colony is pressed
+    void ClickSendOutposter();
 
     void FocusDropListSelectionChangedSlot(GG::DropDownList::iterator selected); ///< called when droplist selection changes, emits FocusChangedSignal
 
@@ -556,6 +578,9 @@ private:
     std::shared_ptr<GG::Button>             m_bombard_button;           ///< btn which can be pressed to bombard this planet;
     std::shared_ptr<GG::Button>             m_create_colony_button;     ///< btn to create the most likely colony
     std::string                             m_suggested_colony_type;    ///< the colony to create when we press the create button eg BT_COL_HAPPY
+    std::shared_ptr<GG::Button>             m_send_outposter_button;    ///< btn to create a outpost base or outposter ship
+    int                                     m_outposter_ship_type;
+    int                                     m_outposter_planet;
     std::shared_ptr<GG::DynamicGraphic>     m_planet_graphic;           ///< image of the planet (can be a frameset); this is now used only for asteroids;
     std::shared_ptr<RotatingPlanetControl>  m_rotating_planet_graphic;  ///< a realtime-rendered planet that rotates, with a textured surface mapped onto it
     bool                                    m_selected;                 ///< is this planet panel selected
@@ -1002,6 +1027,7 @@ SidePanel::PlanetPanel::PlanetPanel(GG::X w, int planet_id, StarType star_type) 
     m_invade_button(nullptr),
     m_bombard_button(nullptr),
     m_create_colony_button(nullptr),
+    m_send_outposter_button(nullptr),
     m_planet_graphic(nullptr),
     m_rotating_planet_graphic(nullptr),
     m_selected(false),
@@ -1129,6 +1155,10 @@ void SidePanel::PlanetPanel::CompleteConstruction() {
     m_create_colony_button->LeftClickedSignal.connect(
         boost::bind(&SidePanel::PlanetPanel::ClickCreateColony, this));
 
+    m_send_outposter_button = Wnd::Create<CUIButton>("**Send Outpost**");
+    m_send_outposter_button->LeftClickedSignal.connect(
+        boost::bind(&SidePanel::PlanetPanel::ClickSendOutposter, this));
+
     SetChildClippingMode(ClipToWindow);
 
     Refresh();
@@ -1158,6 +1188,13 @@ void SidePanel::PlanetPanel::DoLayout() {
         GG::X buttonstart = right - (Width() / 3);
         m_create_colony_button->MoveTo(GG::Pt(buttonstart, y));
         m_create_colony_button->Resize(GG::Pt(Width() / 3 - EDGE_PAD, m_create_colony_button->MinUsableSize().y));
+        // do not adjust y here, the button is to the right of the env size
+    }
+
+    if (m_send_outposter_button && m_send_outposter_button->Parent().get() == this) {
+        GG::X buttonstart = right - (Width() / 3);
+        m_send_outposter_button->MoveTo(GG::Pt(buttonstart, y));
+        m_send_outposter_button->Resize(GG::Pt(Width() / 3 - EDGE_PAD, m_create_colony_button->MinUsableSize().y));
         // do not adjust y here, the button is to the right of the env size
     }
 
@@ -1603,6 +1640,53 @@ std::set<std::shared_ptr<const Ship>> AutomaticallyChosenBombardShips(int target
     return retval;
 }
 
+bool SidePanel::PlanetPanel::CheckForOutpostBaseCreator(int empire_id, int system_id) {
+    int cheapest_outpost_base = FindCheapestOutpostBaseName(empire_id);
+    std::shared_ptr<System> system = GetSystem(system_id);
+    Empire *empire = GetEmpire(empire_id);
+    for (int planet_id : system->PlanetIDs()) {
+        std::shared_ptr<Planet> planet = GetPlanet(planet_id);
+        std::cout << "testing planet for outpost base: " << planet->Name() << std::endl;
+        if (!planet || !planet->OwnedBy(empire_id))
+            continue;
+        if (empire->ProducibleItem(BT_SHIP, cheapest_outpost_base, planet_id)) {
+            m_outposter_planet = planet_id;
+            m_outposter_ship_type = cheapest_outpost_base;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SidePanel::PlanetPanel::CheckForOutpostShipCreator(int empire_id, int system_id) {
+    int cheapest_outpost_ship = FindCheapestOutpostShipName(empire_id);
+    Empire *empire = GetEmpire(empire_id);
+    std::set<int> already_tried_systems;
+    already_tried_systems.insert(system_id);
+    for (int distance = 1; distance < 10; distance++) {
+        auto neighbors = GetPathfinder()->WithinJumps(distance, { system_id });
+        std::cout << "Pathfinder: " << neighbors.size() << " neighbors at distance " << distance << std::endl;
+        for (int neighbor_id: neighbors) {
+            if (already_tried_systems.count(neighbor_id))
+                continue;
+            std::shared_ptr<System> system = GetSystem(neighbor_id);
+            for (int planet_id : system->PlanetIDs()) {
+                std::shared_ptr<Planet> planet = GetPlanet(planet_id);
+                std::cout << "testing planet for outpost ship: " << planet->Name() << std::endl;
+                if (!planet || !planet->OwnedBy(empire_id))
+                    continue;
+                if (empire->ProducibleItem(BT_SHIP, cheapest_outpost_ship, planet_id)) {
+                    m_outposter_planet = planet_id;
+                    m_outposter_ship_type = cheapest_outpost_ship;
+                    return true;
+                }
+            }
+            already_tried_systems.insert(neighbor_id);
+        }
+    }
+    return false;
+}
+
 void SidePanel::PlanetPanel::Refresh() {
     int client_empire_id = HumanClientApp::GetApp()->EmpireID();
     m_planet_connection.disconnect();
@@ -1622,6 +1706,7 @@ void SidePanel::PlanetPanel::Refresh() {
         DetachChildAndReset(m_invade_button);
         DetachChildAndReset(m_bombard_button);
         DetachChildAndReset(m_create_colony_button);
+        DetachChildAndReset(m_send_outposter_button);
         DetachChildAndReset(m_specials_panel);
 
         RequirePreRender();
@@ -1770,6 +1855,7 @@ void SidePanel::PlanetPanel::Refresh() {
     DetachChild(m_colonize_button);
     DetachChild(m_bombard_button);
     DetachChild(m_create_colony_button);
+    DetachChild(m_send_outposter_button);
     DetachChild(m_focus_drop);
 
     std::string species_name;
@@ -1916,6 +2002,30 @@ void SidePanel::PlanetPanel::Refresh() {
                 AttachChild(m_create_colony_button);
             }
         }
+    }
+    
+    while (!has_owner) { // really an if but we want to be able to break
+        if (m_send_outposter_button) {
+            m_outposter_planet = INVALID_OBJECT_ID;
+            m_outposter_ship_type = INVALID_DESIGN_ID;
+            CheckForOutpostBaseCreator(client_empire_id, SystemID());
+            if (m_outposter_planet != INVALID_OBJECT_ID) {
+                auto Planet = GetPlanet(m_outposter_planet);
+                const ShipDesign *design = GetShipDesign(m_outposter_ship_type);
+                m_send_outposter_button->SetText(design->Name() + " at " + Planet->Name());
+                AttachChild(m_send_outposter_button);
+                break;
+            }
+            CheckForOutpostShipCreator(client_empire_id, SystemID());
+            if (m_outposter_planet != INVALID_OBJECT_ID) {
+                auto Planet = GetPlanet(m_outposter_planet);
+                const ShipDesign *design = GetShipDesign(m_outposter_ship_type);
+                m_send_outposter_button->SetText(design->Name() + " at " + Planet->Name());
+                AttachChild(m_send_outposter_button);
+                break;
+            }
+        }
+        break;          // turns the while into an if
     }
 
     m_env_size->SetText(env_size_text);
@@ -2512,6 +2622,28 @@ void SidePanel::PlanetPanel::ClickCreateColony() {
     does not emit signal though
     */
     ColonyProductionRequestedSignal(item, m_planet_id);
+}
+
+void SidePanel::PlanetPanel::ClickSendOutposter() {
+    auto planet = GetPlanet(m_outposter_planet);
+    std::cout << "ClickSendOutposter " << m_outposter_ship_type << " at " << planet->Name() << std::endl;
+    ProductionQueue::ProductionItem item(
+        BT_SHIP, m_outposter_ship_type
+    );
+    /*
+    GetProductionWnd()->AddBuildToQueueSlot(item, 1, planetid, -1)
+    does not emit signal though
+    */
+    ColonyProductionRequestedSignal(item, m_outposter_planet);
+    if (Empire* empire = GetEmpire(planet->Owner())) {
+        const ProductionQueue& queue = empire->GetProductionQueue();
+        for (ProductionQueue::Element x: queue) {
+            if (x.item == item) { // but I guess that is a copy?
+                x.rally_point_id = m_planet_id;
+            }
+        }
+    }
+    // rally ?
 }
 
 void SidePanel::PlanetPanel::FocusDropListSelectionChangedSlot(GG::DropDownList::iterator selected) {
