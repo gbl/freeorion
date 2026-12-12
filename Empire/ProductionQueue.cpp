@@ -882,17 +882,26 @@ void ProductionQueue::Update() {
 }
 
 void ProductionQueue::push_back(const Element& element)
-{ m_queue.push_back(element); }
+{
+    last_insertion_index = size();
+    m_queue.push_back(element);
+    
+}
 
 void ProductionQueue::insert(iterator it, const Element& element)
-{ m_queue.insert(it, element); }
+{
+    last_insertion_index = it - begin();
+    m_queue.insert(it, element);
+}
 
 void ProductionQueue::erase(int i) {
+    last_insertion_index = -1;
     assert(i <= static_cast<int>(size()));
     m_queue.erase(begin() + i);
 }
 
 ProductionQueue::iterator ProductionQueue::erase(iterator it) {
+    last_insertion_index = -1;
     assert(it != end());
     return m_queue.erase(it);
 }

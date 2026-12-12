@@ -511,17 +511,47 @@ public:
         auto design_ids = ClientUI::GetClientUI()->GetShipDesignManager()->DisplayedDesigns()->OrderedIDs();
         for (int i: design_ids) {
             const ShipDesign *design = GetShipDesign(i);
-            std::cout << "found ship design " << design->Name(false) << " " << design->Name(true) << " with id " << i << std::endl;
+            // std::cout << "found ship design " << design->Name(false) << " " << design->Name(true) << " with id " << i << std::endl;
             if (name == design->Name(false)) {
                 return i;
             }
         }
-        std::cout << "ship design " << name << " id " << INVALID_DESIGN_ID << std::endl;
+        // std::cout << "ship design " << name << " id " << INVALID_DESIGN_ID << std::endl;
         return INVALID_DESIGN_ID;
     }
-    // for now just assume the standard ship
-    int FindCheapestOutpostBaseName(int empire_id) { return FindShipDesignID("SD_OUTPOST_BASE"); }
-    int FindCheapestOutpostShipName(int empire_id) { return FindShipDesignID("Flux Outposter"); }
+    
+    // for now just assume the standard ship, there is no cheaper version
+    int FindCheapestOutpostBaseName(int empire_id) { 
+        return FindShipDesignID("SD_OUTPOST_BASE");
+    }
+    
+    int FindCheapestOutpostShipName(int empire_id) {
+        float cheapest_cost = 99999;
+        float cheapest_id = INVALID_DESIGN_ID;
+        // auto design_ids = ClientUI::GetClientUI()->GetShipDesignManager()->DisplayedDesigns()->OrderedIDs();
+        Empire* empire = GetEmpire(empire_id);
+        auto design_ids = empire->AvailableShipDesigns();
+        for (int i: design_ids) {
+            const ShipDesign *design = GetShipDesign(i);
+            if (design->CanColonize()
+            &&  design->ColonyCapacity() == 0
+            &&  design->Fuel() > 0) {
+                // std::cout << "Possible outposter: " << design->Name() << std::endl;
+                float cost = design->ProductionCost(empire_id, empire->CapitalID());
+                if (cost < cheapest_cost) {
+                    cheapest_cost = cost;
+                    cheapest_id = i;
+                }
+            }
+        }
+        if (cheapest_id != INVALID_DESIGN_ID) {
+            // std::cout << "Using outposter " << GetShipDesign(cheapest_id)->Name() << std::endl;
+            return cheapest_id;
+        }
+        // std::cout << "Falling back to Outpost Ship" << std::endl;
+        return FindShipDesignID("Outpost Ship");
+    }
+
     bool CheckForOutpostBaseCreator(int empire_id, int system_id);
     bool CheckForOutpostShipCreator(int empire_id, int system_id);
     
@@ -2004,7 +2034,7 @@ void SidePanel::PlanetPanel::Refresh() {
         }
     }
     
-    while (!has_owner) { // really an if but we want to be able to break
+    while (!has_owner && !populated) { // really an if but we want to be able to break
         if (m_send_outposter_button) {
             m_outposter_planet = INVALID_OBJECT_ID;
             m_outposter_ship_type = INVALID_DESIGN_ID;
@@ -2625,25 +2655,28 @@ void SidePanel::PlanetPanel::ClickCreateColony() {
 }
 
 void SidePanel::PlanetPanel::ClickSendOutposter() {
-    auto planet = GetPlanet(m_outposter_planet);
-    std::cout << "ClickSendOutposter " << m_outposter_ship_type << " at " << planet->Name() << std::endl;
+    auto producerPlanet = GetPlanet(m_outposter_planet);
+    auto targetPlanet = GetPlanet(m_planet_id);
+    std::cout << "ClickSendOutposter " << m_outposter_ship_type << " at " << producerPlanet->Name() << std::endl;
     ProductionQueue::ProductionItem item(
         BT_SHIP, m_outposter_ship_type
     );
-    /*
-    GetProductionWnd()->AddBuildToQueueSlot(item, 1, planetid, -1)
-    does not emit signal though
-    */
+
+    // not too happy with the following; there should be a way to state the
+    // rally point with the production item to prevent double calls to
+    // UpdateProductionQueue (from the signal then our own) but that would
+    // need changes to how orders work which also changes the server.
     ColonyProductionRequestedSignal(item, m_outposter_planet);
-    if (Empire* empire = GetEmpire(planet->Owner())) {
+    if (Empire* empire = GetEmpire(producerPlanet->Owner())) {
         const ProductionQueue& queue = empire->GetProductionQueue();
-        for (ProductionQueue::Element x: queue) {
-            if (x.item == item) { // but I guess that is a copy?
-                x.rally_point_id = m_planet_id;
-            }
-        }
+        // Can't use the QueueItemRallied signal as that needs an iterator
+        // into the List Box ...
+        HumanClientApp::GetApp()->Orders().IssueOrder(
+            std::make_shared<ProductionQueueOrder>(producerPlanet->Owner(), 
+                queue.LastInsertedElementIndex(), targetPlanet->SystemID(),
+                false, false));
+        empire->UpdateProductionQueue();
     }
-    // rally ?
 }
 
 void SidePanel::PlanetPanel::FocusDropListSelectionChangedSlot(GG::DropDownList::iterator selected) {

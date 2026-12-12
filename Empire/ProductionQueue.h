@@ -136,6 +136,9 @@ struct FO_COMMON_API ProductionQueue {
     /** Returns sets of object ids that have more available than allocated PP */
     std::set<std::set<int>> ObjectsWithWastedPP(const std::shared_ptr<ResourcePool>& industry_pool) const;
 
+    /** Get the last inserted element (so we can set its rally point) */
+    const int LastInsertedElementIndex() const { return last_insertion_index; };
+
 
     // STL container-like interface
     bool            empty() const;
@@ -177,6 +180,11 @@ private:
     float                           m_expected_new_stockpile_amount = 0.0f;
     float                           m_expected_project_transfer_to_stockpile = 0.0f;
     int                             m_empire_id = ALL_EMPIRES;
+
+    // The index of the last element that was inserted so we can return
+    // a reference to that one. Needed since insertion tries to move
+    // non-battleships above battleships.
+    int                             last_insertion_index = -1;
 
     friend class boost::serialization::access;
     template <class Archive>
